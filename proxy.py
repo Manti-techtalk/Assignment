@@ -7,6 +7,7 @@ from http_parser import (
     sanitize_response_headers,
 )
 from balancer import RoundRobinBalancer
+from security import TokenBucketLimiter, ConnectionTracker
 
 LISTEN_HOST = "127.0.0.1"
 LISTEN_PORT = 8080
@@ -20,7 +21,33 @@ USE_TLS = True
 HEADER_DELIMITER = b"\r\n\r\n"
 MAX_HEADER_BYTES = 16 * 1024  # 16 KB cap
 
+# Security thresholds
+HEADER_TIMEOUT = 5.0       # Slowloris watchdog: max seconds to finish sending headers
+MAX_CONNS_PER_IP = 10      # Max simultaneous TCP sockets from one IP
+RATE_LIMIT_CAPACITY = 10   # Burst size per IP
+RATE_LIMIT_REFILL = 2.0    # Sustained requests/sec per IP
+
 balancer = RoundRobinBalancer(UPSTREAM_HOSTS)
+rate_limiter = TokenBucketLimiter(capacity=RATE_LIMIT_CAPACITY, refill_rate=RATE_LIMIT_REFILL)
+conn_tracker = ConnectionTracker(max_per_ip=MAX_CONNS_PER_IP)
+
+
+async def send_error(
+    writer: asyncio.StreamWriter, status_line: str, body: str, extra_headers: list[str] = None
+):
+    payload = body.encode("latin-1")
+    headers = [
+        status_line,
+        "Content-Type: text/plain",
+        f"Content-Length: {len(payload)}",
+        "X-Protected-By: AutonLabs-Shield",
+        "Connection: close",
+    ]
+    if extra_headers:
+        headers.extend(extra_headers)
+    raw = ("\r\n".join(headers) + "\r\n\r\n").encode("latin-1") + payload
+    writer.write(raw)
+    await writer.drain()
 
 
 async def read_until_headers_end(reader: asyncio.StreamReader) -> tuple[bytes, bytes]:
@@ -43,7 +70,6 @@ async def read_until_headers_end(reader: asyncio.StreamReader) -> tuple[bytes, b
 async def read_full_request_body(
     reader: asyncio.StreamReader, req_headers: list[tuple[str, str]], initial_body: bytes
 ) -> bytes:
-    """Buffers the request body so retries can cleanly replay it on failover."""
     content_length = 0
     for k, v in req_headers:
         if k.lower() == "content-length":
@@ -129,11 +155,52 @@ async def handle_client(
     peer = client_writer.get_extra_info("peername")
     client_ip = peer[0] if peer else "unknown"
 
+    # 1. Layer 4 Guard: Concurrent socket cap per IP
+    if not conn_tracker.try_acquire(client_ip):
+        print(f"[BLOCKED - CONN CAP] {client_ip} exceeded {MAX_CONNS_PER_IP} active sockets")
+        try:
+            await send_error(
+                client_writer,
+                "HTTP/1.1 429 Too Many Requests",
+                "Too many concurrent connections",
+            )
+        except Exception:
+            pass
+        client_writer.close()
+        return
+
     try:
-        raw_head, leftover_body = await read_until_headers_end(client_reader)
+        # 2. Layer 7 Guard: Token Bucket Rate Limiter
+        allowed, retry_after = rate_limiter.allow_request(client_ip)
+        if not allowed:
+            print(f"[BLOCKED - RATE LIMIT] {client_ip} (retry in {retry_after}s)")
+            await send_error(
+                client_writer,
+                "HTTP/1.1 429 Too Many Requests",
+                "Rate limit exceeded",
+                extra_headers=[f"Retry-After: {retry_after}"],
+            )
+            return
+
+        # 3. Slowloris Watchdog: Enforce strict deadline for full HTTP headers
+        try:
+            raw_head, leftover_body = await asyncio.wait_for(
+                read_until_headers_end(client_reader),
+                timeout=HEADER_TIMEOUT,
+            )
+        except asyncio.TimeoutError:
+            print(f"[BLOCKED - SLOWLORIS] {client_ip} timed out after {HEADER_TIMEOUT}s")
+            await send_error(
+                client_writer,
+                "HTTP/1.1 408 Request Timeout",
+                "Request header timeout",
+            )
+            return
+
         start_line, req_headers = parse_http_message(raw_head)
         req_body = await read_full_request_body(client_reader, req_headers, leftover_body)
 
+        # 4. Load-balanced upstream forwarding with failover
         last_error = None
         for attempt in range(len(UPSTREAM_HOSTS)):
             target_host = balancer.next_upstream()
@@ -155,18 +222,11 @@ async def handle_client(
     except Exception as exc:
         print(f"[{client_ip}] Error: {exc}")
         try:
-            error_resp = (
-                b"HTTP/1.1 502 Bad Gateway\r\n"
-                b"Content-Type: text/plain\r\n"
-                b"Content-Length: 15\r\n"
-                b"Connection: close\r\n\r\n"
-                b"502 Bad Gateway"
-            )
-            client_writer.write(error_resp)
-            await client_writer.drain()
+            await send_error(client_writer, "HTTP/1.1 502 Bad Gateway", "502 Bad Gateway")
         except Exception:
             pass
     finally:
+        conn_tracker.release(client_ip)
         client_writer.close()
         try:
             await client_writer.wait_closed()
@@ -179,6 +239,10 @@ async def main():
     addrs = ", ".join(str(sock.getsockname()) for sock in server.sockets)
     print(f"Reverse proxy listening on {addrs}")
     print(f"Load balancing across: {', '.join(UPSTREAM_HOSTS)}")
+    print(
+        f"Security active: RateLimit={RATE_LIMIT_CAPACITY} burst / {RATE_LIMIT_REFILL} rps | "
+        f"SlowlorisTimeout={HEADER_TIMEOUT}s | MaxConns/IP={MAX_CONNS_PER_IP}"
+    )
 
     async with server:
         await server.serve_forever()
