@@ -1,4 +1,3 @@
-# http_parser.py
 
 SENSITIVE_RESPONSE_HEADERS = {
     "server",
