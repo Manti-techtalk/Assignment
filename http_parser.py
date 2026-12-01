@@ -4,8 +4,10 @@ SENSITIVE_RESPONSE_HEADERS = {
     "x-powered-by",
     "via",
     "x-render-origin-server",
+    "x-render-routing",
+    "cf-ray",
+    "cf-cache-status",
 }
-
 
 def parse_http_message(raw_head: bytes):
     """
