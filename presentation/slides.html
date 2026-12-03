@@ -1,0 +1,624 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>AutonLabs-Shield Presentation</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+
+  <!-- SLIDE 1: TITLE -->
+  <section class="slide">
+    <div class="slide-header" style="border-bottom: none;">
+      <span class="badge badge-blue">CS321: Computer Networking &amp; Security • Final Project</span>
+      <span style="color: var(--muted); font-size: 14px;">December 2026</span>
+    </div>
+
+    <div class="content" style="max-width: 1020px;">
+      <div class="eyebrow">Layer 4 &amp; Layer 7 Edge Defense</div>
+      <h1 style="margin-bottom: 20px;">
+        AutonLabs-Shield: A Stateful Reverse Proxy for Origin IP Shielding &amp; Load Balancing
+      </h1>
+      <p style="font-size: 21px; color: var(--muted); line-height: 1.5; margin-bottom: 34px;">
+        Built from scratch using raw Python sockets (<code>asyncio</code>, <code>ssl</code>, <code>socket</code>) with zero third-party web server frameworks to protect <code>api.autonlabs.co</code>.
+      </p>
+      <div style="display: flex; gap: 16px; flex-wrap: wrap;">
+        <span class="badge badge-green">Dual-Socket Async I/O</span>
+        <span class="badge badge-blue">HTTP/1.1 Framing &amp; Sanitization</span>
+        <span class="badge badge-amber">Slowloris Watchdog</span>
+        <span class="badge badge-red">Token Bucket Rate Limiter</span>
+      </div>
+    </div>
+
+    <div class="slide-footer">
+      <span><strong>Manti Mokone</strong> • St. Lawrence University</span>
+      <span>Slide 1 / 10</span>
+    </div>
+  </section>
+
+  <!-- SLIDE 2: INTRODUCTION & THREAT MODEL -->
+  <section class="slide">
+    <div class="slide-header">
+      <div>
+        <div class="eyebrow">01 • Introduction &amp; Threat Model</div>
+        <h2>Why Direct Origin Exposure Breaks Modern APIs</h2>
+      </div>
+      <span class="badge badge-red">Attack Surface</span>
+    </div>
+
+    <div class="content">
+      <div class="grid-2" style="margin-bottom: 20px;">
+        <div class="card card-danger">
+          <h3>Before: Unshielded Origin Routes</h3>
+          <ul>
+            <li><code>flow.autonlabs.co</code> routes traffic to 3 Render backend instances.</li>
+            <li>Direct exposure allows attackers to bypass edge controls and hit origin IPs directly.</li>
+            <li>Vulnerable to <strong>Slowloris socket starvation</strong>, <strong>automated scraping</strong>, and header fingerprinting (<code>Server</code>, <code>cf-ray</code>).</li>
+          </ul>
+        </div>
+        <div class="card card-safe">
+          <h3>After: Topological Isolation via Proxy</h3>
+          <ul>
+            <li>All public traffic terminates at <code>AutonLabs-Shield (:8080)</code> first.</li>
+            <li>Origin hostnames stay hidden behind outbound <code>TLSv1.3 (:443)</code> tunnels.</li>
+            <li>Abusive L4/L7 traffic is dropped in <code>&lt; 1 ms</code> before reaching Render compute.</li>
+          </ul>
+        </div>
+      </div>
+
+      <div class="svg-box">
+        <svg width="1120" height="175" viewBox="0 0 1120 175">
+          <!-- Unprotected -->
+          <rect x="15" y="25" width="150" height="55" rx="8" fill="#1e293b" stroke="#f87171" stroke-width="2"/>
+          <text x="90" y="57" fill="#f87171" font-size="14" font-weight="bold" text-anchor="middle">Attacker / Bots</text>
+          <line x1="165" y1="52" x2="295" y2="52" stroke="#f87171" stroke-width="2" stroke-dasharray="6,4"/>
+          <polygon points="295,47 305,52 295,57" fill="#f87171"/>
+          <text x="235" y="42" fill="#f87171" font-size="12" text-anchor="middle">Direct Flood / Slowloris</text>
+          <rect x="305" y="20" width="190" height="65" rx="8" fill="#28161c" stroke="#f87171" stroke-width="2"/>
+          <text x="400" y="48" fill="#f1f5f9" font-size="14" font-weight="bold" text-anchor="middle">Exposed Render Origin</text>
+          <text x="400" y="68" fill="#f87171" font-size="12" text-anchor="middle">Worker Exhaustion (503)</text>
+
+          <!-- Divider -->
+          <line x1="535" y1="10" x2="535" y2="165" stroke="#334155" stroke-width="2"/>
+
+          <!-- Shielded -->
+          <rect x="570" y="45" width="130" height="60" rx="8" fill="#1e293b" stroke="#38bdf8" stroke-width="2"/>
+          <text x="635" y="80" fill="#f1f5f9" font-size="14" font-weight="bold" text-anchor="middle">Clients &amp; Bots</text>
+          <line x1="700" y1="75" x2="765" y2="75" stroke="#38bdf8" stroke-width="2"/>
+          <polygon points="765,70 775,75 765,80" fill="#38bdf8"/>
+
+          <rect x="775" y="25" width="165" height="100" rx="10" fill="#0f2942" stroke="#34d399" stroke-width="2.5"/>
+          <text x="857" y="58" fill="#34d399" font-size="14" font-weight="bold" text-anchor="middle">AutonLabs-Shield</text>
+          <text x="857" y="78" fill="#cbd5e1" font-size="12" text-anchor="middle">L4/L7 Filter + Sanitizer</text>
+          <text x="857" y="98" fill="#fbbf24" font-size="11" text-anchor="middle">Drops 408 / 429 at Edge</text>
+
+          <line x1="940" y1="75" x2="995" y2="75" stroke="#34d399" stroke-width="2"/>
+          <polygon points="995,70 1005,75 995,80" fill="#34d399"/>
+          <text x="972" y="65" fill="#34d399" font-size="11" text-anchor="middle">TLS</text>
+
+          <rect x="1005" y="18" width="105" height="32" rx="6" fill="#132a24" stroke="#34d399"/>
+          <text x="1057" y="38" fill="#f1f5f9" font-size="12" text-anchor="middle">Render #1</text>
+          <rect x="1005" y="59" width="105" height="32" rx="6" fill="#132a24" stroke="#34d399"/>
+          <text x="1057" y="79" fill="#f1f5f9" font-size="12" text-anchor="middle">Render #2</text>
+          <rect x="1005" y="100" width="105" height="32" rx="6" fill="#132a24" stroke="#34d399"/>
+          <text x="1057" y="120" fill="#f1f5f9" font-size="12" text-anchor="middle">Render #3</text>
+        </svg>
+      </div>
+    </div>
+
+    <div class="slide-footer">
+      <span>AutonLabs-Shield • CS321 Final Presentation</span>
+      <span>Slide 2 / 10</span>
+    </div>
+  </section>
+
+  <!-- SLIDE 3: ARCHITECTURE PIPELINE -->
+  <section class="slide">
+    <div class="slide-header">
+      <div>
+        <div class="eyebrow">02 • Technical Deep Dive: System Architecture</div>
+        <h2>Modular 5-Stage Non-Blocking Proxy Pipeline</h2>
+      </div>
+      <span class="badge badge-blue">Pure Python stdlib</span>
+    </div>
+
+    <div class="content">
+      <div class="svg-box" style="margin-bottom: 22px; padding: 24px 16px;">
+        <svg width="1130" height="210" viewBox="0 0 1130 210">
+          <!-- Stage 1 -->
+          <rect x="10" y="30" width="190" height="130" rx="10" fill="#16233b" stroke="#38bdf8" stroke-width="2"/>
+          <text x="105" y="58" fill="#38bdf8" font-size="13" font-weight="bold" text-anchor="middle">1. ASYNC LISTENER</text>
+          <text x="105" y="82" fill="#f1f5f9" font-size="15" font-weight="bold" text-anchor="middle">proxy.py</text>
+          <text x="105" y="106" fill="#94a3b8" font-size="12" text-anchor="middle">asyncio.start_server</text>
+          <text x="105" y="126" fill="#94a3b8" font-size="12" text-anchor="middle">127.0.0.1:8080</text>
+          <text x="105" y="146" fill="#34d399" font-size="11" text-anchor="middle">Zero thread overhead</text>
+
+          <line x1="200" y1="95" x2="235" y2="95" stroke="#38bdf8" stroke-width="2"/>
+          <polygon points="235,90 245,95 235,100" fill="#38bdf8"/>
+
+          <!-- Stage 2 -->
+          <rect x="245" y="30" width="190" height="130" rx="10" fill="#16233b" stroke="#fbbf24" stroke-width="2"/>
+          <text x="340" y="58" fill="#fbbf24" font-size="13" font-weight="bold" text-anchor="middle">2. L4 SOCKET GUARD</text>
+          <text x="340" y="82" fill="#f1f5f9" font-size="15" font-weight="bold" text-anchor="middle">security.py</text>
+          <text x="340" y="106" fill="#94a3b8" font-size="12" text-anchor="middle">ConnectionTracker</text>
+          <text x="340" y="126" fill="#94a3b8" font-size="12" text-anchor="middle">Max 10 sockets / IP</text>
+          <text x="340" y="146" fill="#f87171" font-size="11" text-anchor="middle">Rejects excess -> 429</text>
+
+          <line x1="435" y1="95" x2="470" y2="95" stroke="#38bdf8" stroke-width="2"/>
+          <polygon points="470,90 480,95 470,100" fill="#38bdf8"/>
+
+          <!-- Stage 3 -->
+          <rect x="480" y="30" width="190" height="130" rx="10" fill="#16233b" stroke="#f87171" stroke-width="2"/>
+          <text x="575" y="58" fill="#f87171" font-size="13" font-weight="bold" text-anchor="middle">3. L7 RATE + WATCHDOG</text>
+          <text x="575" y="82" fill="#f1f5f9" font-size="15" font-weight="bold" text-anchor="middle">security.py</text>
+          <text x="575" y="106" fill="#94a3b8" font-size="12" text-anchor="middle">Token Bucket (10 / 2 rps)</text>
+          <text x="575" y="126" fill="#94a3b8" font-size="12" text-anchor="middle">5.0s Header Deadline</text>
+          <text x="575" y="146" fill="#f87171" font-size="11" text-anchor="middle">Drops -> 429 / 408</text>
+
+          <line x1="670" y1="95" x2="705" y2="95" stroke="#38bdf8" stroke-width="2"/>
+          <polygon points="705,90 715,95 705,100" fill="#38bdf8"/>
+
+          <!-- Stage 4 -->
+          <rect x="715" y="30" width="190" height="130" rx="10" fill="#16233b" stroke="#a78bfa" stroke-width="2"/>
+          <text x="810" y="58" fill="#a78bfa" font-size="13" font-weight="bold" text-anchor="middle">4. HTTP/1.1 SANITIZER</text>
+          <text x="810" y="82" fill="#f1f5f9" font-size="15" font-weight="bold" text-anchor="middle">http_parser.py</text>
+          <text x="810" y="106" fill="#94a3b8" font-size="12" text-anchor="middle">Rewrites Host &amp; XFF</text>
+          <text x="810" y="126" fill="#94a3b8" font-size="12" text-anchor="middle">Strips Server / cf-ray</text>
+          <text x="810" y="146" fill="#a78bfa" font-size="11" text-anchor="middle">+ X-Protected-By</text>
+
+          <line x1="905" y1="95" x2="940" y2="95" stroke="#38bdf8" stroke-width="2"/>
+          <polygon points="940,90 950,95 940,100" fill="#38bdf8"/>
+
+          <!-- Stage 5 -->
+          <rect x="950" y="30" width="170" height="130" rx="10" fill="#16233b" stroke="#34d399" stroke-width="2"/>
+          <text x="1035" y="58" fill="#34d399" font-size="13" font-weight="bold" text-anchor="middle">5. LOAD BALANCER</text>
+          <text x="1035" y="82" fill="#f1f5f9" font-size="15" font-weight="bold" text-anchor="middle">balancer.py</text>
+          <text x="1035" y="106" fill="#94a3b8" font-size="12" text-anchor="middle">Round-Robin + Cooldown</text>
+          <text x="1035" y="126" fill="#94a3b8" font-size="12" text-anchor="middle">SSL/TLS (:443) Relay</text>
+          <text x="1035" y="146" fill="#34d399" font-size="11" text-anchor="middle">3 Render Instances</text>
+        </svg>
+      </div>
+
+      <div class="grid-3">
+        <div class="card card-accent">
+          <h3>Event-Driven Concurrency</h3>
+          <p style="font-size: 15px; color: #cbd5e1; line-height: 1.45;">Single-threaded <code>asyncio</code> event loop multiplexes hundreds of client and upstream sockets without blocking I/O.</p>
+        </div>
+        <div class="card card-accent">
+          <h3>Fail-Fast Edge Filtering</h3>
+          <p style="font-size: 15px; color: #cbd5e1; line-height: 1.45;">Security gates run <em>before</em> opening an upstream TLS socket—malicious traffic never triggers a Render handshake.</p>
+        </div>
+        <div class="card card-accent">
+          <h3>Clean Separation of Concerns</h3>
+          <p style="font-size: 15px; color: #cbd5e1; line-height: 1.45;">Each CS321 networking layer maps to an isolated module (<code>proxy</code>, <code>http_parser</code>, <code>security</code>, <code>balancer</code>).</p>
+        </div>
+      </div>
+    </div>
+
+    <div class="slide-footer">
+      <span>AutonLabs-Shield • CS321 Final Presentation</span>
+      <span>Slide 3 / 10</span>
+    </div>
+  </section>
+
+  <!-- SLIDE 4: DUAL-SOCKET STATE MACHINE -->
+  <section class="slide">
+    <div class="slide-header">
+      <div>
+        <div class="eyebrow">03 • The "Hard Part": Transport Layer State</div>
+        <h2>Dual-Socket Coordination &amp; Connection State Machine</h2>
+      </div>
+      <span class="badge badge-amber">Layer 4 Mechanics</span>
+    </div>
+
+    <div class="content">
+      <div class="svg-box" style="margin-bottom: 20px; padding: 20px;">
+        <svg width="1120" height="235" viewBox="0 0 1120 235">
+          <!-- State 1 -->
+          <rect x="15" y="45" width="165" height="75" rx="35" fill="#1e293b" stroke="#38bdf8" stroke-width="2"/>
+          <text x="97" y="78" fill="#38bdf8" font-size="13" font-weight="bold" text-anchor="middle">TCP_ACCEPTED</text>
+          <text x="97" y="98" fill="#94a3b8" font-size="11" text-anchor="middle">SYN/ACK Complete</text>
+
+          <line x1="180" y1="82" x2="225" y2="82" stroke="#38bdf8" stroke-width="2"/>
+          <polygon points="225,77 235,82 225,87" fill="#38bdf8"/>
+
+          <!-- State 2 -->
+          <rect x="235" y="45" width="175" height="75" rx="10" fill="#1e293b" stroke="#fbbf24" stroke-width="2"/>
+          <text x="322" y="78" fill="#fbbf24" font-size="13" font-weight="bold" text-anchor="middle">ADMISSION_CHECK</text>
+          <text x="322" y="98" fill="#94a3b8" font-size="11" text-anchor="middle">Conn Cap + Token Bucket</text>
+
+          <!-- Reject branch 1 -->
+          <line x1="322" y1="120" x2="322" y2="175" stroke="#f87171" stroke-width="2"/>
+          <polygon points="317,175 322,185 327,175" fill="#f87171"/>
+          <text x="385" y="155" fill="#f87171" font-size="11" text-anchor="middle">Exceeded -> 429</text>
+
+          <line x1="410" y1="82" x2="455" y2="82" stroke="#34d399" stroke-width="2"/>
+          <polygon points="455,77 465,82 455,87" fill="#34d399"/>
+
+          <!-- State 3 -->
+          <rect x="465" y="45" width="185" height="75" rx="10" fill="#1e293b" stroke="#a78bfa" stroke-width="2"/>
+          <text x="557" y="78" fill="#a78bfa" font-size="13" font-weight="bold" text-anchor="middle">READING_HEADERS</text>
+          <text x="557" y="98" fill="#94a3b8" font-size="11" text-anchor="middle">wait_for(\r\n\r\n, 5.0s)</text>
+
+          <!-- Reject branch 2 -->
+          <line x1="557" y1="120" x2="557" y2="175" stroke="#f87171" stroke-width="2"/>
+          <polygon points="552,175 557,185 562,175" fill="#f87171"/>
+          <text x="615" y="155" fill="#f87171" font-size="11" text-anchor="middle">Timeout -> 408</text>
+
+          <line x1="650" y1="82" x2="695" y2="82" stroke="#34d399" stroke-width="2"/>
+          <polygon points="695,77 705,82 695,87" fill="#34d399"/>
+
+          <!-- State 4 -->
+          <rect x="705" y="45" width="185" height="75" rx="10" fill="#1e293b" stroke="#34d399" stroke-width="2"/>
+          <text x="797" y="78" fill="#34d399" font-size="13" font-weight="bold" text-anchor="middle">DUAL_SOCKET_RELAY</text>
+          <text x="797" y="98" fill="#94a3b8" font-size="11" text-anchor="middle">Client HTTP &lt;-&gt; TLS Render</text>
+
+          <line x1="890" y1="82" x2="935" y2="82" stroke="#38bdf8" stroke-width="2"/>
+          <polygon points="935,77 945,82 935,87" fill="#38bdf8"/>
+
+          <!-- State 5 -->
+          <rect x="945" y="45" width="160" height="75" rx="35" fill="#1e293b" stroke="#94a3b8" stroke-width="2"/>
+          <text x="1025" y="78" fill="#f1f5f9" font-size="13" font-weight="bold" text-anchor="middle">FIN_TEARDOWN</text>
+          <text x="1025" y="98" fill="#94a3b8" font-size="11" text-anchor="middle">Release FD + Counters</text>
+
+          <!-- Bottom error rail -->
+          <rect x="270" y="185" width="340" height="36" rx="8" fill="#28161c" stroke="#f87171"/>
+          <text x="440" y="208" fill="#f87171" font-size="12" font-weight="bold" text-anchor="middle">Immediate Error Response + FIN_TEARDOWN (0 Upstream Cost)</text>
+          <line x1="610" y1="203" x2="1025" y2="203" stroke="#f87171" stroke-width="1.5" stroke-dasharray="5,4"/>
+          <line x1="1025" y1="203" x2="1025" y2="122" stroke="#f87171" stroke-width="1.5" stroke-dasharray="5,4"/>
+        </svg>
+      </div>
+
+      <div class="grid-2">
+        <div class="card">
+          <h3>Decoupled Stream Pairs</h3>
+          <ul>
+            <li>Each request bridges two independent TCP streams: <code>(client_reader, client_writer)</code> and SSL-wrapped <code>(upstream_reader, upstream_writer)</code>.</li>
+            <li>Plain HTTP/1.1 locally; TLSv1.3 (<code>ssl.create_default_context()</code>) outbound to Render on port 443.</li>
+          </ul>
+        </div>
+        <div class="card">
+          <h3>Zero File-Descriptor Leaks</h3>
+          <ul>
+            <li>Strict <code>try...finally</code> cleanup guarantees <code>writer.close()</code>, <code>wait_closed()</code>, and counter decrements on every exit path.</li>
+            <li>Prevents half-closed sockets (<code>CLOSE_WAIT</code>) from starving OS descriptors under attack.</li>
+          </ul>
+        </div>
+      </div>
+    </div>
+
+    <div class="slide-footer">
+      <span>AutonLabs-Shield • CS321 Final Presentation</span>
+      <span>Slide 4 / 10</span>
+    </div>
+  </section>
+
+  <!-- SLIDE 5: HTTP/1.1 FRAMING & SANITIZATION -->
+  <section class="slide">
+    <div class="slide-header">
+      <div>
+        <div class="eyebrow">04 • Application Layer Protocol (HTTP/1.1)</div>
+        <h2>Raw Byte Framing, Header Rewriting &amp; Origin Shielding</h2>
+      </div>
+      <span class="badge badge-blue">http_parser.py</span>
+    </div>
+
+    <div class="content">
+      <div class="grid-2">
+        <div class="card">
+          <h3>1. Inbound Request Transformation</h3>
+          <ul>
+            <li>Buffers TCP chunks until <code>\r\n\r\n</code> (<code>0d 0a 0d 0a</code>) with a <strong>16 KB header cap</strong> to stop header-bomb attacks.</li>
+            <li>Rewrites <code>Host</code> header to match target Render instance (required for TLS SNI &amp; virtual-host routing).</li>
+            <li>Appends client IP to <code>X-Forwarded-For</code> and sets <code>X-Real-IP</code> so Django/FastAPI preserves user attribution.</li>
+          </ul>
+          <div class="terminal" style="margin-top: 12px;">
+<span class="t-muted"># Rewritten Upstream Request Head</span>
+GET / HTTP/1.1
+<span class="t-green">Host: api.autonlabs.co</span>
+<span class="t-blue">X-Forwarded-For: 127.0.0.1</span>
+<span class="t-blue">X-Real-IP: 127.0.0.1</span>
+Connection: close</div>
+        </div>
+
+        <div class="card">
+          <h3>2. Outbound Response Sanitization</h3>
+          <ul>
+            <li>Parses upstream status line and strips infrastructure fingerprinting headers before forwarding to client.</li>
+            <li><strong>Removed:</strong> <code>Server</code>, <code>X-Powered-By</code>, <code>Via</code>, <code>cf-ray</code>, <code>x-render-routing</code>, <code>rndr-id</code>.</li>
+            <li><strong>Injected:</strong> <code>X-Protected-By: AutonLabs-Shield</code> edge signature.</li>
+          </ul>
+          <div class="terminal" style="margin-top: 12px;">
+<span class="t-muted"># Sanitized Response Sent to Client</span>
+HTTP/1.1 200 OK
+Content-Type: application/json
+<span class="t-green">X-Protected-By: AutonLabs-Shield</span>
+<span class="t-red" style="text-decoration: line-through;">Server: cloudflare / x-render-routing</span>
+
+{"status": "ok", "service": "Flow"}</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="slide-footer">
+      <span>AutonLabs-Shield • CS321 Final Presentation</span>
+      <span>Slide 5 / 10</span>
+    </div>
+  </section>
+
+  <!-- SLIDE 6: LOAD BALANCER -->
+  <section class="slide">
+    <div class="slide-header">
+      <div>
+        <div class="eyebrow">05 • Traffic Distribution &amp; High Availability</div>
+        <h2>Stateful Round-Robin Load Balancer with Failover</h2>
+      </div>
+      <span class="badge badge-green">balancer.py</span>
+    </div>
+
+    <div class="content">
+      <div class="grid-2">
+        <div>
+          <div class="card card-accent" style="margin-bottom: 18px;">
+            <h3>Round-Robin Rotation + Per-Node State</h3>
+            <ul>
+              <li>Distributes incoming requests evenly across the 3 Render instances via <code>index % len(upstreams)</code>.</li>
+              <li>Maintains live telemetry per host: <code>requests</code>, <code>active</code> connections, <code>failures</code>, and <code>down_until</code>.</li>
+            </ul>
+          </div>
+          <div class="card card-safe">
+            <h3>Transparent Mid-Flight Failover</h3>
+            <ul>
+              <li>Request bodies are buffered via <code>Content-Length</code> before upstream connection.</li>
+              <li>If Instance #1 times out or fails, it is benched for <code>10.0s</code> (<code>down_until</code>) and the proxy automatically replays the request to Instance #2.</li>
+            </ul>
+          </div>
+        </div>
+
+        <div class="svg-box" style="flex-direction: column; gap: 14px;">
+          <svg width="500" height="330" viewBox="0 0 500 330">
+            <rect x="20" y="125" width="140" height="80" rx="10" fill="#1e293b" stroke="#38bdf8" stroke-width="2"/>
+            <text x="90" y="160" fill="#38bdf8" font-size="14" font-weight="bold" text-anchor="middle">RoundRobin</text>
+            <text x="90" y="180" fill="#cbd5e1" font-size="12" text-anchor="middle">index % 3</text>
+
+            <!-- Node 1 (Healthy) -->
+            <line x1="160" y1="145" x2="255" y2="55" stroke="#34d399" stroke-width="2"/>
+            <rect x="255" y="20" width="225" height="72" rx="8" fill="#132a24" stroke="#34d399" stroke-width="2"/>
+            <text x="367" y="46" fill="#34d399" font-size="13" font-weight="bold" text-anchor="middle">Instance 1 (Healthy)</text>
+            <text x="367" y="68" fill="#cbd5e1" font-size="12" text-anchor="middle">active: 1 | down_until: 0.0</text>
+
+            <!-- Node 2 (Benched) -->
+            <line x1="160" y1="165" x2="255" y2="165" stroke="#f87171" stroke-width="2" stroke-dasharray="5,4"/>
+            <rect x="255" y="129" width="225" height="72" rx="8" fill="#28161c" stroke="#f87171" stroke-width="2"/>
+            <text x="367" y="155" fill="#f87171" font-size="13" font-weight="bold" text-anchor="middle">Instance 2 (Cooldown 10s)</text>
+            <text x="367" y="177" fill="#fca5a5" font-size="12" text-anchor="middle">Skipped automatically on fail</text>
+
+            <!-- Node 3 (Healthy) -->
+            <line x1="160" y1="185" x2="255" y2="275" stroke="#34d399" stroke-width="2"/>
+            <rect x="255" y="238" width="225" height="72" rx="8" fill="#132a24" stroke="#34d399" stroke-width="2"/>
+            <text x="367" y="264" fill="#34d399" font-size="13" font-weight="bold" text-anchor="middle">Instance 3 (Healthy)</text>
+            <text x="367" y="286" fill="#cbd5e1" font-size="12" text-anchor="middle">Receives failover retry</text>
+          </svg>
+        </div>
+      </div>
+    </div>
+
+    <div class="slide-footer">
+      <span>AutonLabs-Shield • CS321 Final Presentation</span>
+      <span>Slide 6 / 10</span>
+    </div>
+  </section>
+
+  <!-- SLIDE 7: SECURITY ALGORITHMS -->
+  <section class="slide">
+    <div class="slide-header">
+      <div>
+        <div class="eyebrow">06 • Stateful Network Security &amp; Defense</div>
+        <h2>Mitigating Slowloris &amp; Automated Flood Attacks</h2>
+      </div>
+      <span class="badge badge-red">security.py</span>
+    </div>
+
+    <div class="content">
+      <div class="grid-2">
+        <div class="card card-danger">
+          <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
+            <h3 style="margin: 0;">Defense A: Slowloris Watchdog</h3>
+            <span class="badge badge-amber">L4 + L7</span>
+          </div>
+          <ul>
+            <li><strong>Attack Vector:</strong> Opens many TCP sockets, sends partial HTTP headers without <code>\r\n\r\n</code>, and trickles 1 header every 2s to hold workers open.</li>
+            <li><strong>Layer 4 Cap (<code>ConnectionTracker</code>):</strong> Limits each IP to <code>MAX_CONNS_PER_IP = 10</code> active sockets; connections #11+ get immediate <code>429</code>.</li>
+            <li><strong>Layer 7 Deadline (<code>HEADER_TIMEOUT = 5.0s</code>):</strong> <code>asyncio.wait_for()</code> enforces full header arrival within 5.0s or terminates with <code>408 Request Timeout</code>.</li>
+          </ul>
+        </div>
+
+        <div class="card card-accent">
+          <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
+            <h3 style="margin: 0;">Defense B: Token Bucket Limiter</h3>
+            <span class="badge badge-blue">L7 Rate Control</span>
+          </div>
+          <ul>
+            <li><strong>Attack Vector:</strong> High-frequency automated scripts flooding API endpoints.</li>
+            <li><strong>Stateful Per-IP Bucket:</strong> Allows legitimate bursts up to <code>capacity = 10</code>, refilling continuously at <code>2.0 tokens/sec</code> in $O(1)$ time.</li>
+          </ul>
+          <div class="formula-box">
+            tokens = min(10.0, tokens + Δt × 2.0)
+          </div>
+          <ul>
+            <li>When <code>tokens &lt; 1.0</code>, proxy returns <code>429 Too Many Requests</code> with exact <code>Retry-After</code> seconds.</li>
+          </ul>
+        </div>
+      </div>
+    </div>
+
+    <div class="slide-footer">
+      <span>AutonLabs-Shield • CS321 Final Presentation</span>
+      <span>Slide 7 / 10</span>
+    </div>
+  </section>
+
+  <!-- SLIDE 8: LIVE DEMO WALKTHROUGH -->
+  <section class="slide">
+    <div class="slide-header">
+      <div>
+        <div class="eyebrow">07 • Evaluation: Live Demonstration</div>
+        <h2>Live Proxy Execution &amp; Attack Simulation</h2>
+      </div>
+      <span class="badge badge-green">Live Demo</span>
+    </div>
+
+    <div class="content">
+      <div class="grid-2">
+        <div class="card">
+          <h3>Live Terminal Runbook</h3>
+          <ul>
+            <li><strong>1. Start Proxy Edge:</strong> <code>python3 proxy.py</code> listening on <code>127.0.0.1:8080</code>.</li>
+            <li><strong>2. Normal API Request:</strong> <code>curl -i http://127.0.0.1:8080/</code> returns <code>200 OK</code> JSON from Render with sanitized headers.</li>
+            <li><strong>3. Slowloris Attack:</strong> <code>python3 attacks/slowloris.py</code> opens 15 partial sockets—5 blocked at <code>0s</code>, 10 killed at <code>5.0s</code>.</li>
+            <li><strong>4. HTTP Flood Attack:</strong> <code>python3 attacks/http_flood.py</code> fires 25 rapid requests—first 10 pass, #11–#25 shed with <code>429</code>.</li>
+          </ul>
+        </div>
+
+        <div class="terminal">
+<span class="t-blue">$ python3 proxy.py</span>
+Reverse proxy listening on ('127.0.0.1', 8080)
+Load balancing across: api.autonlabs.co
+Security active: RateLimit=10 burst / 2.0 rps | SlowlorisTimeout=5.0s | MaxConns/IP=10
+
+<span class="t-green">[127.0.0.1] GET / HTTP/1.1 -&gt; api.autonlabs.co (attempt 1)</span>
+<span class="t-amber">[BLOCKED - CONN CAP] 127.0.0.1 exceeded 10 active sockets</span>
+<span class="t-amber">[BLOCKED - CONN CAP] 127.0.0.1 exceeded 10 active sockets</span>
+<span class="t-red">[BLOCKED - SLOWLORIS] 127.0.0.1 timed out after 5.0s</span>
+<span class="t-red">[BLOCKED - SLOWLORIS] 127.0.0.1 timed out after 5.0s</span>
+<span class="t-red">[BLOCKED - RATE LIMIT] 127.0.0.1 (retry in 0.48s)</span></div>
+      </div>
+    </div>
+
+    <div class="slide-footer">
+      <span>AutonLabs-Shield • CS321 Final Presentation</span>
+      <span>Slide 8 / 10</span>
+    </div>
+  </section>
+
+  <!-- SLIDE 9: WIRESHARK PACKET CAPTURE EVIDENCE & BENCHMARKS -->
+  <section class="slide">
+    <div class="slide-header">
+      <div>
+        <div class="eyebrow">08 • Evaluation: Wire-Level Verification</div>
+        <h2>Wireshark Packet Traces (<code>lo0</code>) &amp; Mitigation Metrics</h2>
+      </div>
+      <span class="badge badge-blue">3 .pcapng Traces</span>
+    </div>
+
+    <div class="content">
+      <div class="grid-3" style="margin-bottom: 18px;">
+        <div class="card" style="padding: 14px 16px;">
+          <div class="badge badge-green" style="margin-bottom: 8px;">01_header_sanitization.pcapng</div>
+          <p style="font-size: 14px; color: #cbd5e1; line-height: 1.4;">
+            <strong>TCP Stream Proof:</strong> Confirms <code>HTTP/1.1 200 OK</code> payload with <code>X-Protected-By: AutonLabs-Shield</code> and zero <code>Server</code> / <code>cf-ray</code> leaks.
+          </p>
+        </div>
+        <div class="card" style="padding: 14px 16px;">
+          <div class="badge badge-amber" style="margin-bottom: 8px;">02_slowloris_mitigation.pcapng</div>
+          <p style="font-size: 14px; color: #cbd5e1; line-height: 1.4;">
+            <strong>Timestamp Proof:</strong> Partial <code>PSH, ACK</code> frames arrive at <code>t=0.0s</code>; proxy injects <code>408 Request Timeout</code> + <code>FIN, ACK</code> at <code>t=5.00s</code>.
+          </p>
+        </div>
+        <div class="card" style="padding: 14px 16px;">
+          <div class="badge badge-red" style="margin-bottom: 8px;">03_http_flood_mitigation.pcapng</div>
+          <p style="font-size: 14px; color: #cbd5e1; line-height: 1.4;">
+            <strong>Rate-Limit Proof:</strong> Burst requests #1–#10 pass; requests #11–#25 receive <code>429 Too Many Requests</code> + <code>Retry-After</code> locally.
+          </p>
+        </div>
+      </div>
+
+      <table>
+        <thead>
+          <tr>
+            <th>Test Scenario</th>
+            <th>Traffic Profile</th>
+            <th>Edge Mitigation Result</th>
+            <th>Upstream Render Impact</th>
+            <th>Proxy Decision Latency</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><strong>Normal API Client</strong></td>
+            <td>10 burst <code>GET /</code></td>
+            <td><span class="badge badge-green">100% Served (200 OK)</span></td>
+            <td>All 10 forwarded over TLS</td>
+            <td>~180 ms (TLS RTT)</td>
+          </tr>
+          <tr>
+            <td><strong>Slowloris Attack</strong></td>
+            <td>15 partial TCP sockets</td>
+            <td><span class="badge badge-amber">100% Blocked (5×429, 10×408)</span></td>
+            <td><strong>0 sockets opened</strong></td>
+            <td><code>&lt; 1 ms</code> (L4) / <code>5.0s</code> (L7)</td>
+          </tr>
+          <tr>
+            <td><strong>Automated Flood</strong></td>
+            <td>25 rapid <code>GET /</code></td>
+            <td><span class="badge badge-red">60% Shed at Edge (15×429)</span></td>
+            <td>Capped strictly at <code>2.0 rps</code></td>
+            <td><code>&lt; 1 ms</code> per rejected req</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div class="slide-footer">
+      <span>AutonLabs-Shield • CS321 Final Presentation</span>
+      <span>Slide 9 / 10</span>
+    </div>
+  </section>
+
+  <!-- SLIDE 10: CONCLUSION & FUTURE WORK -->
+  <section class="slide">
+    <div class="slide-header">
+      <div>
+        <div class="eyebrow">09 • Conclusion &amp; Future Roadmap</div>
+        <h2>Key Takeaways &amp; Next Engineering Milestones</h2>
+      </div>
+      <span class="badge badge-green">Summary</span>
+    </div>
+
+    <div class="content">
+      <div class="grid-2">
+        <div class="card card-safe">
+          <h3>Core Engineering Findings</h3>
+          <ul>
+            <li><strong>Topological Isolation Works:</strong> Raw <code>asyncio</code> sockets cleanly shield origin Render infrastructure without Nginx/Apache overhead.</li>
+            <li><strong>Layered Defense Pays Off:</strong> Combining L4 socket caps with L7 header timeouts and Token Buckets stops Slowloris and floods before upstream TLS handshakes occur.</li>
+            <li><strong>Wire Verification:</strong> Wireshark captures confirm deterministic <code>408</code>/<code>429</code> enforcement and complete header sanitization.</li>
+          </ul>
+        </div>
+
+        <div class="card card-accent">
+          <h3>If I Had One More Month (Future Work)</h3>
+          <ul>
+            <li><strong>Client-Side TLS Termination:</strong> Bind an HTTPS listener on <code>:443</code> using <code>ssl.SSLContext.load_cert_chain()</code> for end-to-end encryption.</li>
+            <li><strong>Chunked Request Streaming:</strong> Support incoming <code>Transfer-Encoding: chunked</code> payloads alongside <code>Content-Length</code>.</li>
+            <li><strong>Distributed Redis State:</strong> Sync <code>TokenBucketLimiter</code> and <code>ConnectionTracker</code> across horizontally scaled proxy nodes.</li>
+          </ul>
+        </div>
+      </div>
+
+      <div style="text-align: center; margin-top: 28px;">
+        <h2 style="color: var(--accent);">Questions &amp; Live Inspection</h2>
+        <p style="color: var(--muted); font-size: 16px; margin-top: 6px;">
+          Repository, attack scripts, and <code>.pcapng</code> captures available on GitHub
+        </p>
+      </div>
+    </div>
+
+    <div class="slide-footer">
+      <span>AutonLabs-Shield • Manti Mokone</span>
+      <span>Slide 10 / 10</span>
+    </div>
+  </section>
+
+</body>
+</html>
